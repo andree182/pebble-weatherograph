@@ -149,6 +149,11 @@ static void outbox_sent_callback(DictionaryIterator *iterator, void *context) {
 	APP_LOG(APP_LOG_LEVEL_DEBUG, "Outbox send success!");
 }
 
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+static int16_t s_touch_last_x;
+static bool s_touch_active = false;
+#endif
+
 static void set_pos(int pos)
 {
 	Layer *windowLayer = window_get_root_layer(window);
@@ -167,6 +172,52 @@ static void set_pos(int pos)
 	s_property_animation = property_animation_create_layer_frame(displayLayer, &from_frame, &to_frame);
 	animation_schedule((Animation*) s_property_animation);
 }
+
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+static void set_pos_immediate(int pos)
+{
+	Layer *windowLayer = window_get_root_layer(window);
+	GRect bounds = layer_get_bounds(windowLayer);
+#ifdef PBL_ROUND
+	int minPos = -screenWidth / 3;
+	int limitMax = maxPos + screenWidth / 3;
+#else
+	int minPos = 0;
+	int limitMax = maxPos;
+#endif
+
+	if (pos < minPos)
+		pos = minPos;
+	else if (pos > limitMax)
+		pos = limitMax;
+
+	curPos = pos;
+	layer_set_frame(displayLayer, GRect(-curPos, bounds.size.h / 2 - sceneH / 2, sceneW, sceneH));
+}
+
+static void touch_handler(const TouchEvent *event, void *context)
+{
+	if (!haveData || event->non_navigational)
+		return;
+
+	switch (event->type) {
+	case TouchEvent_Touchdown:
+		s_touch_last_x = event->x;
+		s_touch_active = true;
+		break;
+	case TouchEvent_PositionUpdate:
+		if (s_touch_active) {
+			int dx = event->x - s_touch_last_x;
+			s_touch_last_x = event->x;
+			set_pos_immediate(curPos - dx);
+		}
+		break;
+	case TouchEvent_Liftoff:
+		s_touch_active = false;
+		break;
+	}
+}
+#endif
 
 static void select_click_handler(ClickRecognizerRef recognizer, void *context)
 {
@@ -386,8 +437,8 @@ static void redraw_display(Layer *layer, GContext *ctx)
 	if (!haveData) {
 		graphics_draw_text(
 			ctx, "Loading...", fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-			GRect(12, 0, bounds.size.w, 30),
-			GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL
+			GRect(0, 0, screenWidth, 30),
+			GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL
 		);
 		graphics_draw_bitmap_in_rect(
 			ctx, hourlyIcons,
@@ -395,8 +446,8 @@ static void redraw_display(Layer *layer, GContext *ctx)
 		);
 		graphics_draw_text(
 			ctx, infoStr, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-			GRect(10, bounds.size.h - 30, screenWidth - 20, 30),
-			GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL
+			GRect(0, bounds.size.h - 30, screenWidth, 30),
+			GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL
 		);
 		return;
 	}
@@ -540,12 +591,19 @@ static void window_load(Window *window)
 	text_layer_set_font(providerLayer, fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD));
 	text_layer_set_text(providerLayer, PROVIDER_NAMES[currentProvider]);
 	layer_add_child(windowLayer, text_layer_get_layer(providerLayer));
+
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+	touch_service_subscribe(touch_handler, NULL);
+#endif
 }
 
 static void window_unload(Window *window)
 {
 	unsigned i;
 
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+	touch_service_unsubscribe();
+#endif
 	app_message_deregister_callbacks();
 	text_layer_destroy(providerLayer);
 	layer_destroy(displayLayer);
